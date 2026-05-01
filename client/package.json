@@ -1,0 +1,16 @@
+{
+  "name": "chat-cliente",
+  "version": "1.0.0",
+  "description": "Cliente de chat multicliente con Vite y Vanilla JS",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "vite": "^6.3.4"
+  },
+  "dependencies": {
+    "socket.io-client": "^4.8.1"
+  }
+}

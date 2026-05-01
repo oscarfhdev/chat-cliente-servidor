@@ -1,0 +1,430 @@
+# Chat Multicliente — Simulación WhatsApp/Discord con Sockets
+
+Aplicación de chat en tiempo real con arquitectura Cliente-Servidor centralizada. Backend en **Node.js + Socket.io**, frontend en **Vite + Vanilla JS**.
+
+---
+
+## Contexto del Proyecto
+
+| Aspecto | Detalle |
+|---|---|
+| **Asignatura** | Programación de Servicios y Procesos (2ºDAM) |
+| **Objetivo** | Simular comunicación tipo WhatsApp/Discord con Sockets |
+| **Backend** | Node.js + Express + Socket.io |
+| **Frontend** | Vite + Vanilla JS + CSS |
+| **Justificación Backend** | Event Loop de Node.js permite concurrencia eficiente sin threads; Socket.io abstrae WebSockets con fallbacks automáticos |
+| **Justificación Frontend** | Vite ofrece HMR para desarrollo ágil y gestión moderna de módulos ESM |
+
+---
+
+## 1. Estructura de Directorios
+
+```
+chat-cliente-servidor/
+├── server/
+│   ├── package.json
+│   ├── src/
+│   │   ├── index.js              # Entry point: Express + Socket.io
+│   │   ├── socket/
+│   │   │   ├── handlers.js       # Lógica de todos los eventos socket
+│   │   │   └── events.js         # Constantes de nombres de eventos
+│   │   └── store/
+│   │       └── messageStore.js   # Almacén en memoria de mensajes
+│   └── .env                      # Variables de entorno (PORT, CORS_ORIGIN)
+│
+├── client/
+│   ├── package.json
+│   ├── index.html                # Entry point HTML
+│   ├── vite.config.js            # Config de Vite (proxy al server)
+│   ├── src/
+│   │   ├── main.js               # Inicialización de la app
+│   │   ├── socket/
+│   │   │   ├── connection.js     # Instancia del socket client
+│   │   │   └── events.js         # Constantes de eventos (compartidas)
+│   │   ├── components/
+│   │   │   ├── LoginScreen.js    # Pantalla de username
+│   │   │   ├── ChatScreen.js     # Contenedor principal del chat
+│   │   │   ├── MessageList.js    # Renderizado de mensajes
+│   │   │   ├── MessageInput.js   # Input + botón enviar + typing
+│   │   │   └── UserList.js       # Sidebar de usuarios conectados
+│   │   ├── utils/
+│   │   │   └── dom.js            # Helpers para crear elementos DOM
+│   │   └── styles/
+│   │       ├── index.css         # Variables globales + reset
+│   │       ├── login.css         # Estilos pantalla login
+│   │       ├── chat.css          # Estilos pantalla chat
+│   │       └── components.css    # Estilos de componentes reutilizables
+│   └── public/
+│       └── favicon.svg           # Ícono de la app
+│
+├── README.md                     # Documentación del proyecto
+├── entregables.txt
+├── Investigación Sockets.pdf
+└── LICENSE
+```
+
+> [!NOTE]
+> Server y client son **proyectos npm independientes**, cada uno con su propio `package.json`. Esto simula una separación real de servicios y facilita el despliegue independiente.
+
+---
+
+## 2. Estrategia de Git
+
+### Modelo de ramas
+
+```mermaid
+gitGraph
+    commit id: "init"
+    branch feat/setup
+    commit id: "scaffold server"
+    commit id: "scaffold client"
+    checkout main
+    merge feat/setup id: "v0.1"
+    branch feat/auth
+    commit id: "login screen"
+    commit id: "join-chat event"
+    checkout main
+    merge feat/auth id: "v0.2"
+    branch feat/chat-logic
+    commit id: "send/receive msgs"
+    commit id: "message rendering"
+    checkout main
+    merge feat/chat-logic id: "v0.3"
+    branch feat/extras
+    commit id: "typing indicator"
+    commit id: "user list"
+    commit id: "visual polish"
+    checkout main
+    merge feat/extras id: "v1.0"
+```
+
+### Detalle de cada rama
+
+| Rama | Funcionalidad | Criterio de merge |
+|---|---|---|
+| `feat/setup` | Scaffolding de server (Express + Socket.io) y client (Vite). Conexión básica socket confirmada en consola. | `console.log` de conexión bidireccional funcionando |
+| `feat/auth` | Pantalla de login con username. Evento `join-chat`. Server registra usuarios. | Username se envía y el server lo reconoce |
+| `feat/chat-logic` | Envío/recepción de mensajes en tiempo real. Persistencia en cliente (array en memoria). Diferenciación visual propios vs ajenos. | 2+ clientes intercambian mensajes correctamente |
+| `feat/extras` | Indicador "X está escribiendo…", lista de usuarios conectados en sidebar, notificación de entrada/salida, animaciones y polish visual. | Funcionalidades extra operativas |
+| `main` | Rama estable. Solo merges de ramas `feat/*` completas. | Todos los tests/verificaciones pasan |
+
+### Convención de commits
+
+```
+feat: add typing indicator event
+fix: correct message ordering on reconnect
+style: improve message bubble design
+docs: add architecture diagram to README
+```
+
+---
+
+## 3. Lógica del Protocolo Socket.io — Eventos
+
+### Tabla maestra de eventos
+
+| Evento | Dirección | Payload | Descripción |
+|---|---|---|---|
+| `join-chat` | Client → Server | `{ username: string }` | Cliente solicita unirse al chat con un username |
+| `join-confirmed` | Server → Client | `{ username: string, users: string[], messages: Message[] }` | Server confirma la unión y envía estado actual |
+| `user-joined` | Server → All (broadcast) | `{ username: string, users: string[] }` | Notifica a todos que un nuevo usuario se conectó |
+| `user-left` | Server → All (broadcast) | `{ username: string, users: string[] }` | Notifica a todos que un usuario se desconectó |
+| `send-message` | Client → Server | `{ text: string }` | Cliente envía un mensaje (el server ya conoce su username) |
+| `new-message` | Server → All | `{ id: string, username: string, text: string, timestamp: number }` | Server distribuye el mensaje a todos los clientes |
+| `user-typing` | Client → Server | `{ isTyping: boolean }` | Cliente informa que está escribiendo o dejó de escribir |
+| `typing-update` | Server → All (broadcast) | `{ username: string, isTyping: boolean }` | Server retransmite el estado de escritura |
+| `disconnect` | (Automático Socket.io) | — | Detección automática de desconexión |
+
+### Estructura del objeto `Message`
+
+```javascript
+{
+  id: "msg_1714700000000_abc",   // Timestamp + sufijo aleatorio
+  username: "Oscar",
+  text: "Hola a todos!",
+  timestamp: 1714700000000        // Date.now()
+}
+```
+
+### Flujo de eventos detallado
+
+```mermaid
+sequenceDiagram
+    participant C1 as Cliente 1
+    participant S as Servidor
+    participant C2 as Cliente 2
+
+    Note over C1,C2: Fase 1 — Conexión
+    C1->>S: connect()
+    C1->>S: join-chat { username: "Oscar" }
+    S->>C1: join-confirmed { username, users, messages }
+    S->>C2: user-joined { username: "Oscar", users }
+
+    Note over C1,C2: Fase 2 — Mensajería
+    C1->>S: send-message { text: "Hola!" }
+    S->>C1: new-message { id, username, text, timestamp }
+    S->>C2: new-message { id, username, text, timestamp }
+
+    Note over C1,C2: Fase 3 — Typing Indicator
+    C1->>S: user-typing { isTyping: true }
+    S->>C2: typing-update { username: "Oscar", isTyping: true }
+    C1->>S: user-typing { isTyping: false }
+    S->>C2: typing-update { username: "Oscar", isTyping: false }
+
+    Note over C1,C2: Fase 4 — Desconexión
+    C1->>S: disconnect
+    S->>C2: user-left { username: "Oscar", users }
+```
+
+---
+
+## 4. Arquitectura de Componentes
+
+### Server (Node.js)
+
+```mermaid
+graph TD
+    A[index.js<br/>Express + HTTP Server] --> B[Socket.io Server]
+    B --> C[handlers.js<br/>Event Handler]
+    C --> D[messageStore.js<br/>Array en memoria]
+    C --> E[events.js<br/>Constantes]
+    
+    style A fill:#1a1a2e,stroke:#e94560,color:#fff
+    style B fill:#16213e,stroke:#0f3460,color:#fff
+    style C fill:#0f3460,stroke:#533483,color:#fff
+    style D fill:#533483,stroke:#e94560,color:#fff
+    style E fill:#533483,stroke:#e94560,color:#fff
+```
+
+**Responsabilidades:**
+- `index.js` — Crea servidor HTTP con Express, adjunta Socket.io, configura CORS
+- `handlers.js` — Registra listeners para cada evento. Mantiene un `Map<socketId, username>` de usuarios conectados
+- `messageStore.js` — Array en memoria que almacena los últimos N mensajes (configurable, default 100)
+- `events.js` — Objeto con constantes de nombres de eventos para evitar typos
+
+### Client (Vite + Vanilla JS)
+
+```mermaid
+graph TD
+    A[main.js<br/>Entry Point] --> B[LoginScreen.js]
+    A --> C[ChatScreen.js]
+    C --> D[MessageList.js]
+    C --> E[MessageInput.js]
+    C --> F[UserList.js]
+    A --> G[connection.js<br/>Socket Client]
+    
+    style A fill:#1a1a2e,stroke:#e94560,color:#fff
+    style B fill:#16213e,stroke:#0f3460,color:#fff
+    style C fill:#16213e,stroke:#0f3460,color:#fff
+    style D fill:#0f3460,stroke:#533483,color:#fff
+    style E fill:#0f3460,stroke:#533483,color:#fff
+    style F fill:#0f3460,stroke:#533483,color:#fff
+    style G fill:#533483,stroke:#e94560,color:#fff
+```
+
+**Flujo de la UI:**
+1. `main.js` renderiza `LoginScreen` inicialmente
+2. Al introducir username → se emite `join-chat` → el server confirma
+3. Se oculta `LoginScreen` y se renderiza `ChatScreen` con los sub-componentes
+4. Los componentes escuchan eventos del socket para actualizarse en tiempo real
+
+---
+
+## 5. Diseño Visual (Referencia)
+
+### Paleta de colores
+
+| Token | Valor | Uso |
+|---|---|---|
+| `--bg-primary` | `#0a0a0f` | Fondo principal (dark mode) |
+| `--bg-secondary` | `#12121a` | Sidebar, paneles |
+| `--bg-tertiary` | `#1a1a28` | Inputs, cards |
+| `--accent` | `#6c5ce7` | Botones, links, indicadores |
+| `--accent-hover` | `#7d6ff0` | Hover states |
+| `--msg-own` | `#6c5ce7` | Burbuja mensaje propio |
+| `--msg-other` | `#1e1e30` | Burbuja mensaje ajeno |
+| `--text-primary` | `#e8e8f0` | Texto principal |
+| `--text-secondary` | `#8888aa` | Texto secundario, timestamps |
+| `--success` | `#2ecc71` | Indicador online |
+| `--danger` | `#e74c3c` | Errores |
+
+### Layout principal
+
+```
+┌─────────────────────────────────────────────┐
+│  ⬤ ChatApp            🔌 3 conectados      │  ← Header
+├──────────┬──────────────────────────────────┤
+│          │                                  │
+│  👤 Oscar│  ┌──────────────────┐            │
+│  👤 María│  │  Hola a todos!   │ 14:30  ←── │  Mensaje ajeno
+│  👤 Juan │  └──────────────────┘            │
+│          │         ┌──────────────────┐     │
+│          │         │  ¡Hola Oscar!    │ ←── │  Mensaje propio
+│          │         └──────────────────┘     │
+│          │                                  │
+│  Sidebar │  ····  María está escribiendo... │  ← Typing indicator
+│          ├──────────────────────────────────┤
+│          │  [Escribe un mensaje...] [Enviar]│  ← Input
+└──────────┴──────────────────────────────────┘
+```
+
+---
+
+## 6. Guía para Documentación Técnica
+
+### Para el Diagrama de Arquitectura
+
+Usa el siguiente modelo como base para crear el diagrama en draw.io o similar:
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                       INTERNET / LAN                        │
+└───────┬──────────────────┬──────────────────┬───────────────┘
+        │                  │                  │
+   ┌────▼────┐        ┌───▼────┐        ┌───▼────┐
+   │Client 1 │        │Client 2│        │Client N│
+   │ (Vite)  │        │ (Vite) │        │ (Vite) │
+   │ :5173   │        │ :5173  │        │ :5173  │
+   └────┬────┘        └───┬────┘        └───┬────┘
+        │                  │                  │
+        │    WebSocket (Socket.io)            │
+        │    Protocolo: ws:// sobre TCP       │
+        │                  │                  │
+   ┌────▼──────────────────▼──────────────────▼────┐
+   │            SERVIDOR NODE.JS (:3000)           │
+   │  ┌────────────────────────────────────────┐   │
+   │  │         Express HTTP Server            │   │
+   │  │  ┌──────────────────────────────────┐  │   │
+   │  │  │       Socket.io Server           │  │   │
+   │  │  │  ┌────────────┐ ┌────────────┐  │  │   │
+   │  │  │  │  Event      │ │  Message   │  │  │   │
+   │  │  │  │  Handlers   │ │  Store     │  │  │   │
+   │  │  │  └────────────┘ └────────────┘  │  │   │
+   │  │  └──────────────────────────────────┘  │   │
+   │  └────────────────────────────────────────┘   │
+   │                                               │
+   │  Concurrencia: Event Loop (single-thread)     │
+   │  Transporte: WebSocket con fallback polling   │
+   └───────────────────────────────────────────────┘
+```
+
+**Elementos clave a incluir:**
+- Cada cliente como nodo independiente con su puerto de desarrollo
+- Flechas bidireccionales (WebSocket = full-duplex)
+- Servidor como nodo central con capas internas (Express → Socket.io → Handlers → Store)
+- Anotar: "Event Loop" como modelo de concurrencia
+- Anotar: protocolo de transporte (WebSocket sobre TCP)
+
+### Para el Diagrama de Secuencia (Envío de Mensaje)
+
+Actores: `Cliente A`, `Servidor`, `Cliente B`
+
+```
+1. Cliente A escribe texto en el input
+2. Cliente A hace click en "Enviar" o presiona Enter
+3. Cliente A emite evento "send-message" con { text: "Hola!" }
+4. Servidor recibe "send-message"
+5. Servidor construye objeto Message: { id, username, text, timestamp }
+6. Servidor almacena el mensaje en messageStore (array en memoria)
+7. Servidor emite "new-message" a TODOS los clientes conectados (io.emit)
+8. Cliente A recibe "new-message" → renderiza burbuja PROPIA (alineada a la derecha, color accent)
+9. Cliente B recibe "new-message" → renderiza burbuja AJENA (alineada a la izquierda, color neutro)
+10. Ambos clientes hacen scroll automático al último mensaje
+```
+
+**Nota importante para el diagrama:** El servidor emite a **todos** (incluido el emisor original). El cliente diferencia visualmente comparando `message.username === miUsername`.
+
+---
+
+## 7. Dependencias
+
+### Server (`server/package.json`)
+
+| Paquete | Versión | Propósito |
+|---|---|---|
+| `express` | `^4.21` | Servidor HTTP base |
+| `socket.io` | `^4.8` | WebSocket server con rooms, namespaces, fallbacks |
+| `cors` | `^2.8` | Middleware CORS para permitir requests del client |
+| `dotenv` | `^16.4` | Cargar variables de entorno |
+| `nodemon` (dev) | `^3.1` | Hot-reload del servidor en desarrollo |
+
+### Client (`client/package.json`)
+
+| Paquete | Versión | Propósito |
+|---|---|---|
+| `vite` (dev) | `^6.3` | Build tool + dev server con HMR |
+| `socket.io-client` | `^4.8` | Cliente Socket.io para conectar al server |
+
+---
+
+## 8. Propuesta de Diseño UI
+
+> [!IMPORTANT]
+> La interfaz seguirá una estética **dark mode premium** inspirada en Discord, con glassmorphism sutil, micro-animaciones en las burbujas de mensajes, y una tipografía moderna (Inter desde Google Fonts). Esto NO es un MVP básico — el objetivo es impresionar visualmente.
+
+**Características visuales:**
+- Burbujas de mensaje con animación `fadeInUp` al aparecer
+- Sidebar con indicador verde pulsante para usuarios online
+- Typing indicator con animación de tres puntos rebotando
+- Transición suave entre pantalla de login y chat
+- Gradientes sutiles en el header
+- Scrollbar personalizado estilo Discord
+- Responsive design (funciona en móvil)
+
+---
+
+## User Review Required
+
+> [!IMPORTANT]
+> **Puerto del servidor**: Propongo usar `3000` para el backend y `5173` (default de Vite) para el frontend. ¿Hay algún conflicto con estos puertos en tu máquina?
+
+> [!IMPORTANT]
+> **Idioma del código**: Los nombres de variables, funciones y comentarios en el código los haré en **inglés** (buena práctica), pero los mensajes visibles al usuario (UI) en **español**. ¿Te parece bien o prefieres todo en un idioma?
+
+---
+
+## Open Questions
+
+1. **¿Quieres salas/canales?** El requisito dice "chat multicliente" — mi plan actual es un **único canal global** (todos los conectados ven todos los mensajes). ¿Quieres múltiples salas tipo Discord, o con un chat global es suficiente?
+
+2. **¿Notificaciones de sonido?** Puedo añadir un sonido sutil al recibir mensaje (como WhatsApp). ¿Lo incluyo?
+
+3. **¿Avatar o imagen de perfil?** Puedo generar avatares automáticos basados en las iniciales del username con colores aleatorios. ¿Te interesa?
+
+---
+
+## Verification Plan
+
+### Pruebas funcionales
+
+| Test | Método | Criterio de éxito |
+|---|---|---|
+| Conexión simultánea | Abrir 3+ pestañas del browser | Todos conectan y aparecen en la lista |
+| Envío de mensajes | Enviar desde Cliente A | Aparece en Cliente A y B en < 1s |
+| Username único | Dos clientes con mismo nombre | Server rechaza o diferencia |
+| Typing indicator | Escribir en Cliente A | "Oscar está escribiendo…" aparece en B |
+| Desconexión | Cerrar pestaña de Cliente A | Se elimina de la lista en todos los clientes |
+| Persistencia cliente | Nuevo usuario se conecta | Recibe los últimos N mensajes del historial |
+| Responsive | Redimensionar a 375px ancho | Layout se adapta correctamente |
+
+### Verificación técnica
+
+```bash
+# 1. Iniciar servidor
+cd server && npm run dev
+
+# 2. Iniciar cliente (otra terminal)
+cd client && npm run dev
+
+# 3. Abrir múltiples pestañas en http://localhost:5173
+# 4. Verificar en consola del servidor los logs de conexión
+# 5. Enviar mensajes cruzados entre pestañas
+```
+
+### Demo en vídeo
+
+Grabaré un vídeo de demostración usando el browser mostrando:
+1. Login de 2 usuarios
+2. Intercambio de mensajes
+3. Typing indicator
+4. Desconexión y actualización de lista
