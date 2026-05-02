@@ -1,4 +1,4 @@
-import { createElement, formatTime, scrollToBottom, getUserColor, getInitials } from '../utils/dom.js';
+import { createElement, formatTime, scrollToBottom } from '../utils/dom.js';
 
 /**
  * Componente MessageList — Lista de burbujas de mensajes.
@@ -14,6 +14,9 @@ export function MessageList(myUsername) {
   // Estado local: array de mensajes para persistencia en el cliente
   const localMessages = [];
 
+  // Rastrea la fecha del último mensaje para insertar separadores de fecha
+  let lastMessageDate = null;
+
   // Mostrar estado vacío inicial
   const emptyState = createElement('div', { className: 'messages-empty' },
     createElement('div', { className: 'messages-empty-icon' }, '💬'),
@@ -21,6 +24,37 @@ export function MessageList(myUsername) {
     createElement('p', { className: 'messages-empty-sub' }, 'Sé el primero en escribir algo.')
   );
   container.appendChild(emptyState);
+
+  /**
+   * Comprueba si el usuario está cerca del fondo del scroll (umbral: 80px).
+   * Si está leyendo mensajes anteriores, no se fuerza el scroll automático.
+   * @returns {boolean}
+   */
+  function isNearBottom() {
+    const threshold = 80;
+    return container.scrollHeight - container.scrollTop - container.clientHeight < threshold;
+  }
+
+  /**
+   * Formatea un timestamp como fecha legible ("Hoy", "Ayer", o fecha completa).
+   * @param {number} timestamp
+   * @returns {string}
+   */
+  function formatDateLabel(timestamp) {
+    const msgDate = new Date(timestamp);
+    const today = new Date();
+    const yesterday = new Date(today);
+    yesterday.setDate(today.getDate() - 1);
+
+    const sameDay = (a, b) =>
+      a.getFullYear() === b.getFullYear() &&
+      a.getMonth() === b.getMonth() &&
+      a.getDate() === b.getDate();
+
+    if (sameDay(msgDate, today)) return 'Hoy';
+    if (sameDay(msgDate, yesterday)) return 'Ayer';
+    return msgDate.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
+  }
 
   /**
    * Añade un mensaje al DOM y al array local.
@@ -32,7 +66,18 @@ export function MessageList(myUsername) {
       container.removeChild(emptyState);
     }
 
+    const shouldScroll = isNearBottom();
     localMessages.push(msg);
+
+    // Insertar separador de fecha si el mensaje es de un día diferente
+    const msgDate = new Date(msg.timestamp).toDateString();
+    if (msgDate !== lastMessageDate) {
+      lastMessageDate = msgDate;
+      const separator = createElement('div', { className: 'date-separator' },
+        createElement('span', { className: 'date-separator-text' }, formatDateLabel(msg.timestamp))
+      );
+      container.appendChild(separator);
+    }
     const isOwn = msg.username === myUsername;
 
     const wrapper = createElement('div', {
@@ -57,7 +102,7 @@ export function MessageList(myUsername) {
     wrapper.appendChild(meta);
 
     container.appendChild(wrapper);
-    scrollToBottom(container);
+    if (shouldScroll) scrollToBottom(container);
   }
 
   /**
