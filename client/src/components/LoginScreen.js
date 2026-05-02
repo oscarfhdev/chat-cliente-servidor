@@ -105,6 +105,13 @@ export function LoginScreen(onJoined) {
       btn.textContent = 'Entrar al chat →';
       showError('No se pudo conectar al servidor. ¿Está activo?');
     });
+
+    // Manejar rechazo del servidor (p. ej. nombre duplicado)
+    socket.once('join-error', ({ message }) => {
+      btn.disabled = false;
+      btn.textContent = 'Entrar al chat →';
+      showError(message);
+    });
   });
 
   // Limpiar error al escribir
