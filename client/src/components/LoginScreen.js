@@ -39,7 +39,7 @@ export function LoginScreen(onJoined) {
             autocorrect="off"
             spellcheck="false"
           />
-          <p class="login-error" id="login-error">Por favor, introduce un nombre válido.</p>
+          <p class="login-error" id="login-error"></p>
         </div>
         <button class="login-btn" id="login-btn" type="submit">
           Entrar al chat →
@@ -53,36 +53,69 @@ export function LoginScreen(onJoined) {
   const errorEl = screen.querySelector('#login-error');
   const btn = screen.querySelector('#login-btn');
 
+  /**
+   * Muestra un mensaje de error en el formulario.
+   * @param {string} msg
+   */
+  function showError(msg) {
+    input.classList.add('error');
+    errorEl.textContent = msg;
+    errorEl.classList.add('visible');
+    input.focus();
+  }
+
+  /**
+   * Limpia el estado de error del formulario.
+   */
+  function clearError() {
+    input.classList.remove('error');
+    errorEl.classList.remove('visible');
+  }
+
   // Validar y enviar al hacer submit
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const username = input.value.trim();
 
-    // Validación del lado del cliente
-    if (!username || username.length < 2) {
-      input.classList.add('error');
-      errorEl.textContent = 'El nombre debe tener al menos 2 caracteres.';
-      errorEl.classList.add('visible');
-      input.focus();
+    // Validaciones del lado del cliente
+    if (!username) {
+      showError('El nombre no puede estar vacío.');
+      return;
+    }
+    if (username.length < 2) {
+      showError('El nombre debe tener al menos 2 caracteres.');
+      return;
+    }
+    if (!/^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ0-9_\- ]+$/.test(username)) {
+      showError('El nombre solo puede contener letras, números y guiones.');
       return;
     }
 
-    // Limpiar estado de error
-    input.classList.remove('error');
-    errorEl.classList.remove('visible');
+    clearError();
     btn.disabled = true;
     btn.textContent = 'Conectando...';
 
     // Conectar el socket y enviar join-chat
     socket.connect();
     socket.emit(EVENTS.JOIN_CHAT, { username });
+
+    // Manejar error de conexión
+    socket.once('connect_error', () => {
+      btn.disabled = false;
+      btn.textContent = 'Entrar al chat →';
+      showError('No se pudo conectar al servidor. ¿Está activo?');
+    });
+
+    // Manejar rechazo del servidor (p. ej. nombre duplicado)
+    socket.once('join-error', ({ message }) => {
+      btn.disabled = false;
+      btn.textContent = 'Entrar al chat →';
+      showError(message);
+    });
   });
 
   // Limpiar error al escribir
-  input.addEventListener('input', () => {
-    input.classList.remove('error');
-    errorEl.classList.remove('visible');
-  });
+  input.addEventListener('input', clearError);
 
   // Escuchar confirmación del servidor
   socket.on(EVENTS.JOIN_CONFIRMED, (data) => {

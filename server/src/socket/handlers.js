@@ -34,6 +34,16 @@ function registerHandlers(socket, io) {
     if (!username || typeof username !== 'string') return;
 
     const cleanUsername = username.trim().slice(0, 20);
+
+    // Verificar si el username ya está en uso
+    const alreadyTaken = Array.from(connectedUsers.values())
+      .some((u) => u.toLowerCase() === cleanUsername.toLowerCase());
+
+    if (alreadyTaken) {
+      socket.emit('join-error', { message: 'Ese nombre ya está en uso. Elige otro.' });
+      return;
+    }
+
     connectedUsers.set(socket.id, cleanUsername);
 
     console.log(`[join-chat] "${cleanUsername}" se unió (${socket.id})`);
