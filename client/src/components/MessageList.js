@@ -80,19 +80,27 @@ export function MessageList(myUsername) {
     }
     const isOwn = msg.username === myUsername;
 
+    // Agrupar mensajes consecutivos del mismo usuario (menos de 1 min de diferencia)
+    const prevMsg = localMessages[localMessages.length - 2];
+    const isGrouped = prevMsg && prevMsg.username === msg.username &&
+      (msg.timestamp - prevMsg.timestamp) < 60000;
+
     const wrapper = createElement('div', {
-      className: `message-wrapper ${isOwn ? 'own' : 'other'}`,
+      className: `message-wrapper ${isOwn ? 'own' : 'other'}${isGrouped ? ' grouped' : ''}`,
       'data-msg-id': msg.id,
     });
 
-    // Nombre del usuario (solo para mensajes ajenos)
-    if (!isOwn) {
+    // Nombre del usuario (solo para mensajes ajenos y no agrupados)
+    if (!isOwn && !isGrouped) {
       const nameEl = createElement('span', { className: 'message-username' }, msg.username);
       wrapper.appendChild(nameEl);
     }
 
-    // Burbuja
-    const bubble = createElement('div', { className: 'message-bubble' }, msg.text);
+    // Burbuja con tooltip del timestamp completo
+    const bubble = createElement('div', {
+      className: 'message-bubble',
+      title: new Date(msg.timestamp).toLocaleString('es-ES'),
+    }, msg.text);
     wrapper.appendChild(bubble);
 
     // Timestamp
