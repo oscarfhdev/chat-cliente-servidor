@@ -24,7 +24,7 @@ export function UserList(myUsername) {
   function updateUsers(users) {
     list.innerHTML = '';
 
-    // Ordenar: el usuario propio siempre primero
+    // Ordenar: el usuario propio siempre primero, resto por orden alfabético
     const sorted = [...users].sort((a, b) => {
       if (a === myUsername) return -1;
       if (b === myUsername) return 1;
@@ -60,8 +60,11 @@ export function UserList(myUsername) {
       list.appendChild(item);
     });
 
-    // Actualizar contador en el header
+    // Actualizar contador con animación de escala
     header.textContent = `— En línea (${users.length})`;
+    header.style.transition = 'transform 0.15s ease';
+    header.style.transform = 'scale(1.05)';
+    setTimeout(() => { header.style.transform = 'scale(1)'; }, 150);
   }
 
   return { el: sidebar, updateUsers };
