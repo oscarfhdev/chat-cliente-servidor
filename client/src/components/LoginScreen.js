@@ -16,7 +16,7 @@ export function LoginScreen(onJoined) {
   screen.innerHTML = `
     <div class="login-card">
       <div class="login-logo">
-        <div class="login-logo-icon">💬</div>
+        <img class="login-logo-img" src="/logo.png" alt="ChatApp Logo" />
         <div class="login-logo-text">
           <span class="login-logo-title">ChatApp</span>
           <span class="login-logo-subtitle">Mensajería en tiempo real</span>
