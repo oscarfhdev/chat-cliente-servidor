@@ -1,124 +1,178 @@
-# ChatApp — Mensajería Multicliente en Tiempo Real
+# 💬 ChatApp — Sockets (Estilo WhatsApp / Discord)
 
-Proyecto de **Programación de Servicios y Procesos (2ºDAM)** que simula el funcionamiento de plataformas como WhatsApp o Discord mediante Sockets y arquitectura Cliente-Servidor centralizada.
+![Login Screen](./docs/screenshots/login.png)
 
-## 🏗️ Stack Tecnológico
+![Chat Interface](./docs/screenshots/chat_interface.png)
 
-| Capa | Tecnología | Justificación |
-|---|---|---|
-| **Backend** | Node.js + Express + Socket.io | El Event Loop de Node.js gestiona múltiples conexiones concurrentes sin bloqueo. Socket.io abstrae WebSockets con fallbacks automáticos y API bidireccional nativa. |
-| **Frontend** | Vite + Vanilla JS | HMR (Hot Module Replacement) para desarrollo ágil. Gestión moderna de módulos ESM sin framework innecesario. |
-| **Protocolo** | WebSocket sobre TCP | Comunicación full-duplex de baja latencia. Socket.io añade rooms, namespaces y reconexión automática. |
+## 📋 Descripción del Proyecto
+
+Aplicación de mensajería en tiempo real desarrollada para la **Práctica 2 de Programación de Servicios y Procesos (2ºDAM)**. Simula el comportamiento central de plataformas como WhatsApp o Discord mediante una arquitectura Cliente-Servidor centralizada basada en WebSockets.
+
+---
+
+## 🛠️ Justificación de Decisiones Técnicas
+
+Para cumplir con el requisito de justificación de la solución informática, se ha optado por el siguiente stack:
+
+| Componente | Tecnología | Justificación Técnica |
+| :--- | :--- | :--- |
+| **Backend** | **Node.js** + **Express** | Node.js utiliza un modelo *Event-Driven* y *Single-Threaded* (Event Loop) que es extremadamente eficiente para manejar miles de conexiones I/O concurrentes (como los sockets) sin el sobrecoste de crear hilos de ejecución para cada cliente. |
+| **Protocolo** | **Socket.io** | Abstracción de WebSockets. Se eligió frente a sockets TCP puros (net) o WebSockets nativos porque provee mecanismos vitales de fábrica: *broadcasting* nativo, reconexión automática en caso de caída de red, soporte para salas/namespaces y *fallback* a HTTP Long-Polling si el proxy de red bloquea WebSockets. |
+| **Frontend** | **Vite** + **Vanilla JS** | Vite proporciona un entorno de desarrollo con *Hot Module Replacement* (HMR) casi instantáneo. Se optó por Vanilla JS (sin frameworks pesados como React/Angular) para mantener la ligereza del cliente, gestionando el DOM directamente apoyándonos en CSS moderno. |
+
+---
 
 ## 📁 Estructura del Proyecto
 
-```
+El proyecto está dividido en dos aplicaciones independientes para simular un entorno real:
+
+```text
 chat-cliente-servidor/
 ├── server/                   # Backend Node.js
 │   ├── src/
-│   │   ├── index.js          # Entry point: Express + Socket.io
+│   │   ├── index.js          # Entry point: Express HTTP + Socket.io Server
 │   │   ├── socket/
-│   │   │   ├── events.js     # Constantes de nombres de eventos
-│   │   │   └── handlers.js   # Lógica de todos los eventos socket
+│   │   │   ├── events.js     # Diccionario de constantes de eventos compartidos
+│   │   │   └── handlers.js   # Lógica central (validaciones, broadcast, timeouts)
 │   │   └── store/
-│   │       └── messageStore.js  # Almacén en memoria de mensajes
+│   │       └── messageStore.js  # Base de datos en memoria para el historial
 │   └── package.json
 │
-└── client/                   # Frontend Vite + Vanilla JS
+└── client/                   # Frontend Vite
     ├── src/
-    │   ├── main.js           # Entry point de la app
-    │   ├── components/       # Componentes UI
-    │   │   ├── LoginScreen.js
-    │   │   ├── ChatScreen.js
-    │   │   ├── MessageList.js
-    │   │   ├── MessageInput.js
-    │   │   └── UserList.js
-    │   ├── socket/           # Módulos de conexión y eventos
-    │   ├── utils/            # Helpers DOM
-    │   └── styles/           # CSS modular (index, login, chat, components)
-    ├── index.html
-    └── package.json
+    │   ├── main.js           # Entry point y orquestador de UI
+    │   ├── components/       # Componentes modulares (Login, Chat, Input, Users)
+    │   ├── socket/           # Instancia cliente de Socket.io
+    │   ├── styles/           # CSS Modular, variables y animaciones
+    │   └── utils/            # Utilidades DOM y generación de colores/fechas
+    └── vite.config.js        # Configuración de proxy inverso a /socket.io
 ```
 
-## 🚀 Instalación y Uso
+---
 
-### Prerrequisitos
-- Node.js v18+
-- npm v9+
+## 📡 Protocolo de Eventos (Socket.io)
 
-### 1. Instalar dependencias
+El núcleo de la comunicación se basa en los siguientes eventos personalizados, implementados sobre WebSockets:
 
-```bash
-# Backend
-cd server && npm install
+| Evento | Dirección | Payload (JSON) | Funcionalidad |
+| :--- | :--- | :--- | :--- |
+| `join-chat` | Cliente → Servidor | `{ username }` | Solicitud de entrada al chat con nombre. |
+| `join-confirmed` | Servidor → Cliente | `{ username, users, messages }` | Confirmación de entrada + Historial + Lista. |
+| `join-error` | Servidor → Cliente | `{ message }` | Rechazo de conexión (ej. nombre duplicado). |
+| `user-joined` | Servidor → Todos | `{ username, users }` | Broadcast notificando nueva conexión. |
+| `user-left` | Servidor → Todos | `{ username, users }` | Broadcast notificando desconexión (cierre). |
+| `send-message` | Cliente → Servidor | `{ text }` | Emisión de un nuevo mensaje por un cliente. |
+| `new-message` | Servidor → Todos | `{ id, username, text, timestamp }` | Reparto del mensaje a todos los clientes. |
+| `user-typing` | Cliente → Servidor | `{ isTyping }` | Cliente informa su estado de escritura. |
+| `typing-update` | Servidor → Todos | `{ username, isTyping }` | Retransmisión del estado para mostrar animaciones. |
 
-# Frontend
-cd client && npm install
+---
+
+## ✨ Funcionalidades Implementadas
+
+### Requisitos Mínimos Obligatorios Cumplidos
+- ✅ **Conexión Multicliente:** El servidor maneja de forma asíncrona múltiples conexiones simultáneas gracias al Event Loop de Node.js.
+- ✅ **Identificación de Usuario:** Sistema de *login* inicial. El servidor valida que el nombre no esté duplicado en la red antes de permitir el acceso (`join-error`).
+- ✅ **Mensajería en Tiempo Real:** Envío y recepción instantánea bidireccional mediante el evento `send-message` y el broadcast `new-message`.
+
+### 🚀 Creatividad y Extras (Valor Añadido)
+Para aportar un nivel profesional a la práctica, se han implementado las siguientes mejoras:
+1. **Indicador de Escritura en Tiempo Real:** ("*X está escribiendo...*") con un sistema de *debounce* en el cliente y un timeout de seguridad (5s) en el servidor para evitar estados fantasma si un cliente se desconecta abruptamente.
+2. **Panel de Usuarios Conectados:** Sidebar lateral que se actualiza en vivo al detectar eventos `user-joined` y `user-left`.
+3. **Persistencia Simulada y Agrupación Visual:** El servidor guarda en memoria los últimos 100 mensajes para enviarlos a los nuevos usuarios. En el frontend, los mensajes consecutivos del mismo usuario (en menos de 1 min) se agrupan visualmente, y se añaden separadores de fecha automáticos.
+4. **Diseño "Premium" y Responsive:** Interfaz modo oscuro estilo Discord con *glassmorphism* y animaciones CSS (burbujas, notificaciones). Adaptable a dispositivos móviles.
+
+---
+
+## 🏗️ Arquitectura Cliente-Servidor
+
+La aplicación sigue un modelo centralizado estricto donde el Servidor Node.js actúa como *Broker* de mensajes. Los clientes nunca se comunican directamente entre sí (No es P2P).
+
+```mermaid
+graph LR
+    subgraph Frontend["Frontend (Vite + Vanilla JS)"]
+        C1["Cliente A"]
+        C2["Cliente B"]
+        C3["Cliente N"]
+    end
+
+    subgraph Backend["Backend (Node.js)"]
+        S1["Express HTTP Server"]
+        S2["Socket.io Server"]
+        H["Event Handlers"]
+        M[("Message Store")]
+        
+        S1 --> S2
+        S2 <--> H
+        H <--> M
+    end
+
+    C1 <-->|"WebSocket"| S2
+    C2 <-->|"WebSocket"| S2
+    C3 <-->|"WebSocket"| S2
+
+    classDef client fill:#6c5ce7,stroke:#fff,stroke-width:2px,color:#fff;
+    classDef server fill:#2d3436,stroke:#fff,stroke-width:2px,color:#fff;
+    classDef db fill:#00b894,stroke:#fff,stroke-width:2px,color:#fff;
+
+    class C1,C2,C3 client;
+    class S1,S2,H server;
+    class M db;
 ```
 
-### 2. Iniciar el servidor
+### Flujo de Mensaje (Diagrama de Secuencia)
 
-```bash
-cd server
-npm run dev
-# Servidor escuchando en http://localhost:3000
+```mermaid
+sequenceDiagram
+    actor A as Cliente A
+    participant S as Servidor Node.js
+    actor B as Cliente B
+    
+    A->>S: emite send-message
+    Note over S: Valida texto y limpia strings
+    Note over S: Genera ID unico y Timestamp
+    Note over S: Guarda en Message Store
+    S-->>A: io.emit new-message
+    S-->>B: io.emit new-message
+    
+    Note over A,B: El frontend compara msg.username con el nombre propio para renderizar
 ```
 
-### 3. Iniciar el cliente (nueva terminal)
+---
 
-```bash
-cd client
-npm run dev
-# Cliente en http://localhost:5173
-```
+## 🌿 Trabajo en Equipo y Estrategia Git
 
-### 4. Probar con múltiples clientes
+Se ha seguido un flujo de trabajo profesional simulando un entorno de equipo mediante ramas por funcionalidad (*Feature Branch Workflow*):
 
-Abre **varias pestañas** en `http://localhost:5173`, introduce un nombre diferente en cada una y ¡empieza a chatear!
+- `main`: Rama de producción/entregable.
+- `feat/setup`: Configuración inicial y andamiaje del proyecto.
+- `feat/auth`: Lógica de identificación e inicio de sesión.
+- `feat/chat-logic`: Core de la mensajería y renderizado del chat.
+- `feat/extras`: Interfaz mejorada, avatares, typing indicator y responsive design.
 
-## 📡 Protocolo de Eventos Socket.io
+---
 
-| Evento | Dirección | Payload | Descripción |
-|---|---|---|---|
-| `join-chat` | C → S | `{ username }` | Cliente se une al chat |
-| `join-confirmed` | S → C | `{ username, users, messages }` | Confirmación + estado actual |
-| `join-error` | S → C | `{ message }` | Rechazo (p. ej. nombre duplicado) |
-| `user-joined` | S → Todos | `{ username, users }` | Nuevo usuario conectado |
-| `user-left` | S → Todos | `{ username, users }` | Usuario desconectado |
-| `send-message` | C → S | `{ text }` | Envío de mensaje |
-| `new-message` | S → Todos | `{ id, username, text, timestamp }` | Distribución del mensaje |
-| `user-typing` | C → S | `{ isTyping }` | Estado de escritura |
-| `typing-update` | S → Todos | `{ username, isTyping }` | Retransmisión del typing |
+## 🚀 Instalación y Despliegue Local
 
-## ✨ Funcionalidades
+### Requisitos previos
+- Node.js (v18 o superior) recomendado.
 
-### Requisitos mínimos
-- ✅ Conexión simultánea de múltiples clientes
-- ✅ Identificación de usuarios (username al conectar)
-- ✅ Envío y recepción de mensajes en tiempo real
-- ✅ Persistencia simulada de mensajes en el cliente (array en memoria)
-
-### Objetivos de creatividad (nota extra)
-- ✅ Indicador "X está escribiendo..." con animación de puntos
-- ✅ Lista de usuarios conectados en tiempo real (sidebar)
-- ✅ Diferenciación visual: mensajes propios (derecha, morado) vs. ajenos (izquierda, oscuro)
-
-### Extras implementados
-- ✅ Validación de nombre duplicado en servidor
-- ✅ Avatares generados automáticamente con color determinista por username
-- ✅ Separadores de fecha entre mensajes
-- ✅ Agrupación visual de mensajes consecutivos del mismo usuario
-- ✅ Scroll inteligente (no interrumpe si el usuario está leyendo mensajes anteriores)
-- ✅ Timeout de seguridad en servidor para el typing indicator (5s)
-- ✅ Diseño responsive (móvil y escritorio)
-- ✅ Modo oscuro premium con glassmorphism
-
-## 🌿 Estrategia Git
-
-| Rama | Funcionalidad |
-|---|---|
-| `feat/setup` | Scaffold inicial de server y client |
-| `feat/auth` | Pantalla de login, validación, evento join-chat |
-| `feat/chat-logic` | Mensajería, diferenciación visual, persistencia |
-| `feat/extras` | Typing indicator, lista de usuarios, polish visual |
-| `main` | Rama estable (solo merges de feature branches) |
+### Pasos
+1. Clona el repositorio e instala las dependencias de ambas capas:
+   ```bash
+   cd server && npm install
+   cd ../client && npm install
+   ```
+2. Arranca el servidor (en una terminal):
+   ```bash
+   cd server
+   npm run dev
+   # El servidor escuchará en http://localhost:3000
+   ```
+3. Arranca el cliente (en otra terminal):
+   ```bash
+   cd client
+   npm run dev
+   # Accede desde el navegador a la URL indicada (usualmente http://localhost:5173)
+   ```
+4. Abre varias ventanas del navegador para simular los distintos clientes.
