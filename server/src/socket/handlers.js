@@ -4,6 +4,10 @@ const { addMessage, getMessages } = require('../store/messageStore');
 // Map de socketId → username para todos los clientes conectados
 const connectedUsers = new Map();
 
+// Map de socketId → timeout para limpiar el typing indicator automáticamente
+// Seguridad: si el cliente no envía isTyping=false (ej: crash), el server lo limpia
+const typingTimers = new Map();
+
 /**
  * Genera un ID único para cada mensaje.
  * @returns {string}
@@ -93,6 +97,21 @@ function registerHandlers(socket, io) {
 
     // Retransmitir a todos EXCEPTO al emisor
     socket.broadcast.emit(EVENTS.TYPING_UPDATE, { username, isTyping });
+
+    // Limpiar timer previo si existe
+    if (typingTimers.has(socket.id)) {
+      clearTimeout(typingTimers.get(socket.id));
+      typingTimers.delete(socket.id);
+    }
+
+    // Si está escribiendo, establecer timer de seguridad de 5 segundos
+    if (isTyping) {
+      const timer = setTimeout(() => {
+        socket.broadcast.emit(EVENTS.TYPING_UPDATE, { username, isTyping: false });
+        typingTimers.delete(socket.id);
+      }, 5000);
+      typingTimers.set(socket.id, timer);
+    }
   });
 
   // ── disconnect ────────────────────────────────────────────────────────────
